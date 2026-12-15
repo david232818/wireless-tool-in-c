@@ -20,7 +20,7 @@ $ cd wireless-tool-in-c
 $ make
 ``` 
 
-Above `make` command will compile the source and generate a elf file called "wltool" in bin directory. If this executable is generated, execute it with your wireless adapter name and its standard. You can get adapter name by using dmesg command.
+Above `make` command will compile the source and generate a elf file called "wltool" in bin directory. If this executable is generated, execute it with your wireless adapter name and its standard. You can get adapter name by using `dmesg` command.
 
 ```Bash
 $ sudo ./bin/wltool < your wireless adapter name > < wireless standard name >
