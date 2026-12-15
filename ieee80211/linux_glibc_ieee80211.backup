@@ -1,0 +1,395 @@
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <net/if.h>
+#include <net/ethernet.h>
+#include <arpa/inet.h>
+#include <linux/if_packet.h>
+#include <linux/if.h>
+#include <linux/wireless.h>
+#include "wlt.h"
+#include "wlt_utils.h"
+
+/* system dependant functions start */
+
+extern void wlt_prepare_info(struct wireless_tool *wlt, void *info);
+extern int wlt_sockopen(int domain, int type, int protocol);
+extern int wlt_sockclose(int sockfd);
+extern int wlt_wdev_setmode(struct wireless_tool *wlt, uint32_t mode);
+
+/* system dependant functions end */
+
+static int wdev_init(struct wireless_tool *wlt, void *info)
+{
+    int sockfd = -1;
+
+    if (wlt == NULL || info == NULL)
+        goto out;
+
+    sockfd = wlt_sockopen(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
+    if (sockfd == -1)
+        goto out;
+
+    wlt->dev.sockfd = sockfd;
+    wlt_prepare_info(wlt, info);
+    sockfd = 0;
+    
+out:
+    wlt = info = NULL;
+    return sockfd;
+}
+
+static void wdev_release(struct wireless_tool *wlt)
+{
+    if (wlt == NULL)
+        return ;
+
+    wlt_sockclose(wlt->dev.sockfd);
+    wlt->dev.sockfd = -1;
+    wlt = NULL;
+}
+
+static int wlt_ieee80211_beacon_parser(struct wlt_ieee80211_mgmt_frm *mgmt,
+                                       size_t len,
+                                       struct wlt_ieee80211_ap *ap)
+{
+    int ret = -1;
+    struct wlt_ieee80211_beacon *bean;
+    struct wlt_ieee80211_tld *ie;
+    size_t beaconhdrlen = offsetof(struct wlt_ieee80211_beacon, variable);
+    
+    if (mgmt == NULL || ap == NULL || len <= beaconhdrlen)
+        goto out;
+
+    bean = (struct wlt_ieee80211_beacon *) mgmt->variable;
+    ie = (struct wlt_ieee80211_tld *) bean->variable;
+    len -= beaconhdrlen;
+    while (len > 0) {
+        if (!WLT_LTGT(0, ie->len, len)) {
+            ret = -1;
+            goto out;
+        }
+
+        switch (ie->type) {
+        case 0x00:
+            /* SSID */
+            if (ie->len > WLT_IEEE80211_APNAMSIZ - 1) {
+                ret = -1;
+                goto out;
+            }
+	    
+            strncpy(ap->ssid, (char *) ie->data, ie->len);
+            ap->ssid[ie->len] = '\0';
+            ret = 0;
+            break;
+        default:
+            ret = 0;
+            goto out;
+        }
+
+        ie = (struct wlt_ieee80211_tld *) ((uint8_t *) ie + ie->len);
+        len -= ie->len;
+    }
+
+out:
+    mgmt = NULL;
+    ap = NULL;
+    bean = NULL;
+    ie = NULL;
+    return ret;
+}
+
+static int
+wlt_ieee80211_assoc_req_parser(struct wlt_ieee80211_mgmt_frm *mgmt,
+                               size_t len,
+                               struct wlt_ieee80211_ap *ap)
+{
+    int ret = -1;
+    struct wlt_ieee80211_assoc_req *assoc;
+    struct wlt_ieee80211_tld *ie;
+    size_t assoc_reqhdrlen = offsetof(struct wlt_ieee80211_assoc_req, variable);
+
+    if (mgmt == NULL || ap == NULL || len <= assoc_reqhdrlen)
+        goto out;
+
+    assoc = (struct wlt_ieee80211_assoc_req *) mgmt->variable;
+    ie = (struct wlt_ieee80211_tld *) assoc->variable;
+    len -= assoc_reqhdrlen;
+    while (len > 0) {
+        if (!WLT_LTGT(0, ie->len, len)) {
+            ret = -1;
+            goto out;
+        }
+
+        switch (ie->type) {
+        case 0x00:
+            /* SSID */
+            if (ie->len > WLT_IEEE80211_APNAMSIZ - 1) {
+                ret = -1;
+                goto out;
+            }
+	    
+            strncpy(ap->ssid, (char *) ie->data, ie->len);
+            ap->ssid[ie->len] = '\0';
+            ret = 0;
+            break;
+        default:
+            ret = 0;
+            goto out;
+        }
+
+        ie = (struct wlt_ieee80211_tld *) ((uint8_t *) ie + ie->len);
+        len -= ie->len;
+    }
+
+out:
+    mgmt = NULL;
+    ap = NULL;
+    assoc = NULL;
+    ie = NULL;
+    return ret;
+}
+
+static int wlt_ieee80211_mgmt_parser(void *buff,
+                                     size_t len,
+                                     struct wlt_ieee80211_ap *ap)
+{
+    int ret = -1;
+    struct wlt_ieee80211_mgmt_frm *mgmt;
+    size_t mgmthdrlen = offsetof(struct wlt_ieee80211_mgmt_frm, variable);
+    size_t uncapsulatedlen;
+    uint8_t *bssid;
+
+    if (buff == NULL || ap == NULL || len <= mgmthdrlen)
+        goto out;
+
+    mgmt = buff;
+    switch (mgmt->fc.ds & 0x3) {
+    case 0:
+        /* IBSS or BSS */
+        bssid = mgmt->addr3;
+        break;
+    case 1:
+        /* From AP */
+        bssid = mgmt->addr2;
+        break;
+    case 2:
+        /* To AP */
+        bssid = mgmt->addr1;
+        break;
+    case 3:
+        /* Wireless bridge */
+        bssid = NULL;
+        break;
+    default:
+        bssid = NULL;
+        break;
+    }
+
+    if (bssid) {
+        memcpy(ap->bssid, bssid, 6);
+        ap->bssid[6] = !0;
+    } else {
+        memset(ap->bssid, 0x00, 7);
+    }
+
+    uncapsulatedlen = len - mgmthdrlen;
+    switch (mgmt->fc.subtype & 0xf) {
+    case 0:
+        /* Association request frame */
+        /* puts("assoc"); */
+        ret = wlt_ieee80211_assoc_req_parser(mgmt, uncapsulatedlen, ap);
+        break;
+    case 8:
+        /* Beacon frame */
+        ret = wlt_ieee80211_beacon_parser(mgmt, uncapsulatedlen, ap);
+        break;
+    default:
+        ret = -1;
+        break;
+    }
+
+out:
+    buff = NULL;
+    mgmt = NULL;
+    ap = NULL;
+    bssid = NULL;
+    return ret;
+}
+
+static int wlt_ieee80211_mac_parser(void *buff,
+                                    size_t len,
+                                    struct wlt_ieee80211_ap *ap)
+{
+    int ret = -1;
+    struct wlt_ieee80211_mac_frm *frm;
+    size_t machdrlen = offsetof(struct wlt_ieee80211_mac_frm, variable);
+    size_t uncapsulatedlen;
+
+    if (buff == NULL || len <= machdrlen)
+        goto out;
+
+    frm = buff;
+    uncapsulatedlen = len - machdrlen;
+    switch (frm->fc.type & 0x3) {
+    case 0:
+        /* Management frame */
+        ret = wlt_ieee80211_mgmt_parser(buff, uncapsulatedlen, ap);
+        break;
+    case 1:
+        /* Control frame */
+        ret = 0;
+        break;
+    case 2:
+        /* Data frame */
+        ret = 0;
+        break;
+    default:
+        ret = -1;
+        break;
+    }
+
+out:
+    buff = NULL;
+    frm = NULL;
+    return ret;
+}
+
+static unsigned int wlt_ieee80211_radiotap_off(uint64_t present,
+                                               unsigned int bitloc)
+{
+    unsigned int offtab[] = {
+        sizeof(uint64_t),	/* TSFT */
+        sizeof(uint8_t),	/* Flags */
+        sizeof(uint8_t),	/* Rate */
+        sizeof(uint16_t),	/* Channel */
+        sizeof(uint8_t) + sizeof(uint8_t) /* hop set + hop pattern */
+
+        /* [TODO] Add defined fields */
+    };
+    unsigned int off, i;
+    uint64_t mask;
+
+    off = 0;
+    for (i = 0; i < bitloc; i++) {
+        mask = 1 << i;
+        if (mask & present)
+            off += offtab[i];
+    }
+    return off;
+}
+
+static void *wlt_ieee80211_radiotap_parser(void *buff,
+                                           size_t len,
+                                           struct wlt_ieee80211_ap *ap)
+{
+    unsigned int antsig_off;
+    void *fhdr = NULL;
+    struct wlt_ieee80211_radiotap_hdr *radiohdr;
+    size_t radiotaphdrlen = offsetof(struct wlt_ieee80211_radiotap_hdr, variable);
+    uint8_t *data;
+    uint64_t present;
+
+    if (buff == NULL || ap == NULL || len <= radiotaphdrlen)
+        goto out;
+
+    radiohdr = buff;
+    present = *((uint64_t *) &radiohdr->present);
+    antsig_off = wlt_ieee80211_radiotap_off(present,
+                                            WLT_RADIOTAP_ANTSIG_BITLOC);
+    if (WLT_IS_RADIOTAP_PRESENCE_EXTENDED(radiohdr->present)) {
+        data = radiohdr->variable + antsig_off + sizeof(uint32_t);
+    } else {
+        data = radiohdr->variable + antsig_off;
+    }
+    ap->antsig = (int8_t) *data;
+
+    if (ap->antsig >= 0)
+        goto out;
+    
+    if (!WLT_LEGT(0, radiohdr->len, len))
+        goto out;
+    
+    fhdr = (void *) ((uint8_t *) buff + radiohdr->len);
+
+out:
+    buff = NULL;
+    data = NULL;
+    radiohdr = NULL;
+    return fhdr;
+}
+
+static int wlt_ieee80211_parser(void *buff,
+                                size_t len,
+                                struct wlt_ieee80211_ap *ap)
+{
+    int ret = -1;
+    void *buffbase;
+    ptrdiff_t radiotaphdrlen;
+
+    if (len == 0 || buff == NULL)
+        goto out;
+
+    buffbase = wlt_ieee80211_radiotap_parser(buff, len, ap);
+    if (buffbase == NULL)
+        goto out;
+
+    radiotaphdrlen = (uint8_t *) buffbase - (uint8_t *) buff;
+    ret = wlt_ieee80211_mac_parser(buffbase,
+                                   len - (size_t) radiotaphdrlen,
+                                   ap);
+    if (ret == -1)
+        goto out;
+
+out:
+    ap = NULL;
+    buff = NULL;
+    buffbase = NULL;
+    return ret;
+}
+
+static size_t wlt_ieee80211_pcap(struct wireless_tool *wlt,
+                                 void *buff,
+                                 size_t len,
+                                 bool parse_it,
+                                 struct wlt_ieee80211_ap *ap)
+{
+    int parsed_ret = 0;
+    size_t ret = 0;
+    ssize_t bytes;
+    
+    if (len < WLT_IEEE80211_BUFSIZ || buff == NULL)
+        goto out;
+
+    bytes = read(wlt->dev.sockfd, buff, len);
+    if (bytes == -1) {
+        perror("read");
+        goto out;
+    }
+
+    parsed_ret = parse_it && wlt_ieee80211_parser(buff, bytes, ap);
+    if (parsed_ret == -1) {
+        perror("wlt_ieee80211_parser");
+        goto out;
+    }
+    
+    ret = (size_t) bytes;
+
+out:
+    wlt = NULL;
+    buff = NULL;
+    return ret;
+}
+
+const struct wireless_tool_operations linux_glibc_ieee80211_wltops = {
+    .wdev_init = wdev_init,
+    .wdev_release = wdev_release,
+    .parser = wlt_ieee80211_parser,
+    .pcap = wlt_ieee80211_pcap
+};
