@@ -637,7 +637,7 @@ static int wlt_ieee80211_parser(void *buff,
 out:
     buff = NULL;
     frame = NULL;
-    f = NULL;
+    ieee80211_frame = NULL;
     return ret;
 }
 
