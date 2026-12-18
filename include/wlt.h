@@ -2,7 +2,6 @@
 #define __WLT_H__
 
 #include "deps.h"
-#include "wlt_ieee80211.h"
 
 enum {
     WLT_W_INFO_NAME_SIZ = DEPS_IFNAMSIZ
@@ -29,9 +28,9 @@ struct wireless_tool_operations {
     int (*wdev_init)(struct wireless_tool *, void *);
     void (*wdev_release)(struct wireless_tool *);
     int (*wdev_setmode_monitor)(struct wireless_tool *);
-    int (*wdev_setchann)(struct wireless_tool *, unsigned int chann);
+    int (*wdev_setchann)(struct wireless_tool *, unsigned int);
     int (*parser)(void *, size_t, void *);
-    int (*parsed_pcap)(struct wireless_tool *, struct wlt_ieee80211_frm *);
+    int (*parsed_pcap)(struct wireless_tool *, void *);
 };
 
 struct wireless_tool *wlt_init(void *info, char *wstd);

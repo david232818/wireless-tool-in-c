@@ -610,23 +610,25 @@ static void printieee80211(struct wlt_ieee80211_frm *frame)
 
 static int wlt_ieee80211_parser(void *buff,
                          size_t octetlen,
-                         void *f)
+                         void *frame)
 {
     int ret = -1;
-    struct wlt_ieee80211_frm *frame = f;
+    struct wlt_ieee80211_frm *ieee80211_frame = frame;
     size_t pos = 0;
 
     if (buff == NULL || frame == NULL)
         goto out;
 
-    pos = wlt_ieee80211_radiotap_parser(buff, octetlen, &(frame->radiotap));
+    pos = wlt_ieee80211_radiotap_parser(buff,
+                                        octetlen,
+                                        &(ieee80211_frame->radiotap));
     if (pos == 0)
         goto out;
 
     ret = wlt_ieee80211_mac_parser(buff,
                                    octetlen,
                                    pos,
-                                   frame);
+                                   ieee80211_frame);
     /* if (ret == -1) */
     /*     goto out; */
     
@@ -640,20 +642,21 @@ out:
 }
 
 static int wlt_ieee80211_parsed_pcap(struct wireless_tool *wlt,
-                                     struct wlt_ieee80211_frm *frame)
+                                     void *frame)
 {
     unsigned char buff[WLT_IEEE80211_BUFSIZ];
     int ret = -1;
+    struct wlt_ieee80211_frm *ieee80211_frame = frame;
     size_t bytes, octetlen;
 
     assert(wlt != NULL);
 
-    memset(frame, 0x00, sizeof(*frame));
+    memset(ieee80211_frame, 0x00, sizeof(ieee80211_frame));
     memset(buff, 0x00, WLT_IEEE80211_BUFSIZ);
 
     bytes = deps_pcap(wlt->w.dev.sockfd, buff, WLT_IEEE80211_BUFSIZ);
     octetlen = ((bytes * CHAR_BIT) >> 3);
-    ret = wlt_ieee80211_parser(buff, octetlen, frame);
+    ret = wlt_ieee80211_parser(buff, octetlen, ieee80211_frame);
     wlt = NULL;
     frame = NULL;
     return ret;
