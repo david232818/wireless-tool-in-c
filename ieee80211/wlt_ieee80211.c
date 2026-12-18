@@ -609,8 +609,8 @@ static void printieee80211(struct wlt_ieee80211_frm *frame)
 #endif
 
 static int wlt_ieee80211_parser(void *buff,
-                         size_t octetlen,
-                         void *frame)
+                                size_t octetlen,
+                                void *frame)
 {
     int ret = -1;
     struct wlt_ieee80211_frm *ieee80211_frame = frame;
