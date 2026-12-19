@@ -22,6 +22,7 @@ enum {
 int deps_rawsockopen(void);
 int deps_if_deactivate(int sockfd, char *ifname);
 int deps_if_activate(int sockfd, char *ifname);
+int deps_if_getaddr(int sockfd, char *ifname, uint_least8_t *ifaddr);
 int deps_iw_setmode_monitor(int sockfd, char *ifname);
 int deps_iw_setchann(int sockfd,
                      char *ifname,

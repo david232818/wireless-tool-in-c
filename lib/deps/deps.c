@@ -54,6 +54,40 @@ out:
     return ret;
 }
 
+int deps_if_getaddr(int sockfd, char *ifname, uint_least8_t *ifaddr)
+{
+    void *addrp;
+    int ret = -1;
+    unsigned int i, addrlen;
+    struct ifreq ifr;
+
+    memset(&ifr, 0x00, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, DEPS_IFNAMSIZ);
+    ret = ioctl(sockfd, SIOCGIFADDR, &ifr);
+    if (ret == -1) {
+        perror("ioctl");
+        goto out;
+    }
+
+    if (ifr.ifr_addr.sa_family == AF_INET) {
+        addrlen = 4;
+        addrp = ifr.ifr_addr.sa_data;
+        addrp = &(((struct sockaddr_in *) addrp)->sin_addr.s_addr);
+    } else {
+        addrlen = 6;
+        addrp = ifr.ifr_addr.sa_data;
+        addrp = &(((struct sockaddr_in6 *) addrp)->sin6_addr.s6_addr);
+    }
+
+    for (i = 0; i < addrlen; i++)
+        ifaddr[i] = *((uint_least8_t *) addrp + i);
+
+out:
+    ifname = NULL;
+    ifaddr = NULL;
+    return ret;
+}
+
 int deps_iw_setmode_monitor(int sockfd, char *ifname)
 {
     int ret = -1;

@@ -4,7 +4,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "bitmap.h"
+#include "ll.h"
 #include "wlt_ieee80211.h"
+#include "wlt_ieee80211_ap.h"
 #include "wlt.h"
 
 static void printieee80211(struct wlt_ieee80211_frm *frame)
@@ -115,24 +117,13 @@ static void printieee80211ap(struct wlt_ieee80211_frm *frame)
 {
     unsigned int i;
     void *bssid;
+    bool beacon = false;
     
     assert(frame != NULL);
 
-    switch (frame->type.mac.fc.type) {
-    case WLT_IEEE80211_FC_TYPE_MANAGEMENT:
-        break;
-    default:
+    beacon = wlt_ieee80211_this_is_beacon(frame);
+    if (!beacon)
         return ;
-    }
-
-    switch (frame->type.mac.fc.subtype & 0xf) {
-    case WLT_IEEE80211_FC_SUBTYPE_ASSOC_REQ:
-        break;
-    case WLT_IEEE80211_FC_SUBTYPE_BEACON:
-        break;
-    default:
-        return ;
-    }
 
     if (frame->radiotap.payload.antsig >= 0)
         return ;
@@ -247,8 +238,11 @@ static int tester(void)
 static int wsniffer(char *ifname, char *wstd)
 {
     int ret = -1;
+    int found = 0;
     struct wireless_tool *wlt = NULL;
     struct wlt_ieee80211_frm *frame = NULL;
+    struct wlt_ieee80211_ap *ap = NULL;
+    struct ll_node aplist;
 
     if (ifname == NULL || wstd == NULL)
         goto out;
@@ -262,16 +256,35 @@ static int wsniffer(char *ifname, char *wstd)
     if (frame == NULL)
         goto out_release;
 
-    wlt->ops->wdev_setmode_monitor(wlt);
+    ret = wlt->ops->wdev_setmode_monitor(wlt);
+    if (ret == -1)
+        goto out_release;
+
+    LL_HEAD_NODE_INIT(&aplist);
 
     while (1) {
         wlt->ops->parsed_pcap(wlt, frame);
-        printieee80211ap(frame);
+        /* printieee80211ap(frame); */
         /* printf("Antenna signal: %d\n", frm.radiotap.payload.antsig); */
         /* printieee80211(&frm); */
+
+        ap = wlt_ieee80211_ap_init(frame);
+        if (ap == NULL)
+            continue;
+        
+        found = wlt_ieee80211_ap_search(&aplist, ap);
+        if (!found) {
+            wlt_ieee80211_ap_add_tail(&aplist, ap);
+            wlt_ieee80211_printap(ap);
+            continue;
+        }
+
+        wlt_ieee80211_ap_destroy(ap);
+        ap = NULL;
     }
 
 out_release:
+    ll_node_clear(&aplist, wlt_ieee80211_ap_destroy);
     wlt_destroy(wlt);
     free(frame);
 

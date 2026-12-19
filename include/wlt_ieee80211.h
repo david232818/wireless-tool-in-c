@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 enum {
     WLT_IEEE80211_BUFSIZ = 4096,
@@ -62,7 +63,8 @@ enum {
     WLT_IEEE80211_FC_TYPE_CONTROL = 0x1,
     WLT_IEEE80211_FC_TYPE_DATA = 0x2,
     WLT_IEEE80211_FC_SUBTYPE_ASSOC_REQ = 0x0,
-    WLT_IEEE80211_FC_SUBTYPE_BEACON = 0x8
+    WLT_IEEE80211_FC_SUBTYPE_BEACON = 0x8,
+    WLT_IEEE80211_FC_SUBTYPE_DEAUTH = 0xc
 };
 
 enum {
@@ -183,5 +185,8 @@ enum {
      * 100000)
 
 #define WLT_IEEE80211_24_HOP_CHANN(currchan) (((currchan) + 1) % 13 + 1)
+
+bool wlt_ieee80211_this_is_beacon(struct wlt_ieee80211_frm *frame);
+uint_least8_t *wlt_ieee80211_getsample_malloced(void);
 
 #endif

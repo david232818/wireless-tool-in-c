@@ -1,7 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
-#include <limits.h>
 #include <string.h>
+#include <stdlib.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -59,6 +60,8 @@ static int wlt_wdev_setmode_monitor(struct wireless_tool *wlt)
     if (ret == -1)
         goto out;
 
+    ret = 0;
+
 out:
     wlt = NULL;
     return ret;
@@ -82,6 +85,133 @@ static int wlt_wdev_setchann(struct wireless_tool *wlt, unsigned int chann)
 out:
     wlt = NULL;
     return ret;
+}
+
+enum {
+    WLT_IEEE80211_SAMPLE_SIZ = 75,
+    WLT_IEEE80211_SAMPLE_MEMSIZ = 128
+};
+
+uint_least8_t *wlt_ieee80211_getsample_malloced(void)
+{
+    unsigned int i;
+    uint_least8_t *sample = NULL;
+    uint_least8_t buf[] = {
+        0x00, 0x00, 0x12, 0x00,
+        0x2e, 0x48, 0x00, 0x00,
+        0x00, 0x02, 0x6c, 0x09,
+        0xa0, 0x00, 0xc9, 0x00,
+        0x00, 0x00,
+        0x80, 0x00, 0x00, 0x00,
+        0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0x00, 0x11,
+        0x22, 0x33, 0x44, 0x55,
+        0x00, 0x11, 0x22, 0x33,
+        0x44, 0x55, 0x10, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x64, 0x00, 0x11, 0x04,
+        0x00, 0x06, 0x4d, 0x79,
+        0x57, 0x69, 0x46, 0x69,
+        0x01, 0x08, 0x82, 0x84,
+        0x8b, 0x96, 0x0c, 0x12,
+        0x18, 0x24, 0x03, 0x01,
+        0x06
+    };
+    size_t pos = 0;
+
+    sample = malloc(WLT_IEEE80211_SAMPLE_MEMSIZ);
+    if (sample == NULL) {
+        perror("malloc");
+        goto out;
+    }
+
+    for (i = 0; i < WLT_IEEE80211_SAMPLE_SIZ; i++) {
+        pos += bitmap_set8((int *) sample,
+                           WLT_IEEE80211_SAMPLE_MEMSIZ,
+                           buf[i],
+                           pos);
+    }
+
+out:
+    return sample;
+}
+
+static void wlt_ieee80211_deauth_attack(struct wireless_tool *wlt,
+                                 uint_least8_t *bssid)
+{
+    int ret = -1;
+    unsigned int i;
+    struct wlt_ieee80211_frm *frame = NULL;
+    uint_least8_t *sample = NULL;
+    uint_least8_t ifaddr[6] = { 0, };
+
+    assert(wlt != NULL);
+    
+    if (bssid == NULL)
+        goto out;
+
+    sample = wlt_ieee80211_getsample_malloced();
+    if (sample == NULL)
+        goto out;
+
+    frame = malloc(sizeof(*frame));
+    if (frame == NULL)
+        goto out;
+
+    wlt->ops->parser(sample, WLT_IEEE80211_SAMPLE_SIZ, frame);
+    frame->type.mgmt.fc.ds = WLT_IEEE80211_FC_IBSS_BSS;
+    frame->type.mgmt.fc.type = WLT_IEEE80211_FC_TYPE_MANAGEMENT;
+    frame->type.mgmt.fc.subtype = WLT_IEEE80211_FC_SUBTYPE_DEAUTH;
+
+    ret = deps_if_getaddr(wlt->w.dev.sockfd, wlt->w.info.name, ifaddr);
+    if (ret == -1)
+        goto out;
+
+    for (i = 0; i < 6; i++) {
+        frame->type.mgmt.addr1[i] = bssid[i];
+        frame->type.mgmt.addr2[i] = ifaddr[i];
+        frame->type.mgmt.addr3[i] = bssid[i];
+        printf("%x ", ifaddr[i]);
+    }
+    putchar('\n');
+
+    free(sample);
+    free(frame);
+
+out:
+    bssid = NULL;
+    sample = NULL;
+    frame = NULL;
+}
+
+bool wlt_ieee80211_this_is_beacon(struct wlt_ieee80211_frm *frame)
+{
+    bool this_is_beacon = false;
+    
+    if (frame == NULL)
+        goto out;
+
+    switch (frame->type.mac.fc.type) {
+    case WLT_IEEE80211_FC_TYPE_MANAGEMENT:
+        break;
+    default:
+        goto out;
+    }
+
+    switch (frame->type.mac.fc.subtype & 0xf) {
+    case WLT_IEEE80211_FC_SUBTYPE_ASSOC_REQ:
+        break;
+    case WLT_IEEE80211_FC_SUBTYPE_BEACON:
+        break;
+    default:
+        goto out;
+    }
+
+    this_is_beacon = true;
+
+out:
+    return this_is_beacon;
 }
 
 static int wlt_ieee80211_ie_parser(void *buff,
@@ -651,7 +781,7 @@ static int wlt_ieee80211_parsed_pcap(struct wireless_tool *wlt,
 
     assert(wlt != NULL);
 
-    memset(ieee80211_frame, 0x00, sizeof(ieee80211_frame));
+    memset(ieee80211_frame, 0x00, sizeof(*ieee80211_frame));
     memset(buff, 0x00, WLT_IEEE80211_BUFSIZ);
 
     bytes = deps_pcap(wlt->w.dev.sockfd, buff, WLT_IEEE80211_BUFSIZ);
